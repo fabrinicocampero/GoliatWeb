@@ -1,0 +1,407 @@
+  <!DOCTYPE html>
+  <html>
+
+  <head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="styles.css">
+  <title>GOLIAT - Instrumentación Industrial</title>
+  </head>
+
+  <body>
+
+  <h1>Monitor de balance GOLIAT</h1>
+
+  <!-- 1) RPM Y MASA SIEMPRE VISIBLES EN PANEL SUPERIOR FIJO -->
+  <div class="panel-superior">
+    <div class="tarjeta-fija">
+      <div class="lbl">Velocidad Motor</div>
+      <div id="fijoRPM" class="val">0 RPM</div>
+    </div>
+    <div class="tarjeta-fija">
+      <div class="lbl">Masa Estimada</div>
+      <div id="fijoMasa" class="val">0.00 g</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div id="tituloModo" class="titulo-modo">Modo RMS</div>
+    <div id="principal" class="valor">0.00</div>
+    <div id="estado" class="estado">Balanceada</div>
+
+    <div class="semaforo">
+      <div id="verde" class="luz"></div>
+      <div id="amarillo" class="luz"></div>
+      <div id="rojo" class="luz"></div>
+    </div>
+  </div>
+
+  <div id="datosExtra" class="grid"></div>
+
+  <div class="card">
+    <div id="txtGraficoPrincipal" class="label-grafico">Variación en función del tiempo:</div>
+    <canvas id="grafico" width="700" height="200"></canvas>
+    
+    <div id="txtGraficoOnda" class="label-grafico" style="display:none; margin-top:15px;">Onda sinusoidal de la vibración:</div>
+    <canvas id="graficoOnda" width="700" height="100" class="canvas-chico" style="display:none;"></canvas>
+
+    <!-- 2) INDICADOR ANGULAR Y 3) HISTORIAL DE PICOS (Debajo del gráfico RMS) -->
+    <div id="moduloBalanceo" class="contenedor-balanceo">
+      <div class="reloj-wrapper">
+        <canvas id="canvasReloj" width="220" height="220"></canvas>
+      </div>
+      <div class="historial-wrapper">
+        <div class="historial-titulo">Historial de Picos Históricos</div>
+        <ul id="listaPicos" class="historial-lista">
+          <li class="historial-item"><span>1° (Actual):</span> <span id="pico1">--°</span></li>
+          <li class="historial-item"><span>2° Anterior:</span> <span id="pico2">--°</span></li>
+          <li class="historial-item"><span>3° Anterior:</span> <span id="pico3">--°</span></li>
+          <li class="historial-item"><span>4° Anterior:</span> <span id="pico4">--°</span></li>
+          <li class="historial-item"><span>5° Anterior:</span> <span id="pico5">--°</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <div id="barras" class="barras">
+      <div class="columna-barra"><div id="bar1" class="barra"></div><div>X</div></div>
+      <div class="columna-barra"><div id="bar2" class="barra"></div><div>Y</div></div>
+      <div class="columna-barra"><div id="bar3" class="barra"></div><div>Z</div></div>
+    </div>
+  </div>
+
+  <script>
+  let historial = [];
+  let faseOnda = 0;
+  let fx_s = 0, fy_s = 0, fz_s = 0;
+
+  // Variables para el control de picos y suavizado de aguja
+  let ultimoAnguloPicoRecibido = -1;
+  let anguloAgujaSuave = 0;
+  let picosHistorial = [];
+
+  function dibujarGrafico() {
+    let canvas = document.getElementById("grafico");
+    let ctx = canvas.getContext("2d");
+    ctx.fillStyle = "black";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = "#00ffcc";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+
+    let max = window.modoGrafico === 1 ? 70 : 5;
+
+    for (let i = 0; i < historial.length; i++) {
+      let x = (i / (historial.length - 1)) * canvas.width;
+      let y = canvas.height - (historial[i] / max) * canvas.height;
+      if (y < 0) y = 0;
+      if (i == 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  function dibujarGraficoOnda(frecDominante) {
+    let canvas = document.getElementById("graficoOnda");
+    let ctx = canvas.getContext("2d");
+    ctx.fillStyle = "black";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = "#222";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, canvas.height / 2);
+    ctx.lineTo(canvas.width, canvas.height / 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#00ffcc";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+
+    let puntos = 150;
+    let frecuenciaVisual = frecDominante * 0.05;
+    if (frecuenciaVisual < 0.1) frecuenciaVisual = 0.1;
+
+    for (let i = 0; i < puntos; i++) {
+      let x = (i / (puntos - 1)) * canvas.width;
+      let y = (canvas.height / 2) + Math.sin(i * frecuenciaVisual - faseOnda) * (canvas.height / 2 * 0.8);
+      if (i == 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    faseOnda += frecDominante * 0.08;
+  }
+
+  // 2) FUNCIÓN DEL INDICADOR CIRCULAR (RELOJ DE BALANCEO)
+  function dibujarReloj() {
+    let canvas = document.getElementById("canvasReloj");
+    let ctx = canvas.getContext("2d");
+    let cx = canvas.width / 2;
+    let cy = canvas.height / 2;
+    let r = canvas.width / 2 - 10;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = "#00ffcc";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+
+    let max = window.modoGrafico === 1 ? 70 : 5;
+
+    for (let i = 0; i < historial.length; i++) {
+      let x = (i / (historial.length - 1)) * canvas.width;
+      let y = canvas.height - (historial[i] / max) * canvas.height;
+      if (y < 0) y = 0;
+      if (i == 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  function dibujarGraficoOnda(frecDominante) {
+    let canvas = document.getElementById("graficoOnda");
+    let ctx = canvas.getContext("2d");
+    ctx.fillStyle = "black";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = "#222";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, canvas.height / 2);
+    ctx.lineTo(canvas.width, canvas.height / 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#00ffcc";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+
+    let puntos = 150;
+    let frecuenciaVisual = frecDominante * 0.05;
+    if (frecuenciaVisual < 0.1) frecuenciaVisual = 0.1;
+
+    for (let i = 0; i < puntos; i++) {
+      let x = (i / (puntos - 1)) * canvas.width;
+      let y = (canvas.height / 2) + Math.sin(i * frecuenciaVisual - faseOnda) * (canvas.height / 2 * 0.8);
+      if (i == 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    faseOnda += frecDominante * 0.08;
+  }
+
+  // 2) FUNCIÓN DEL INDICADOR CIRCULAR (RELOJ DE BALANCEO)
+  function dibujarReloj() {
+    let canvas = document.getElementById("canvasReloj");
+    let ctx = canvas.getContext("2d");
+    let cx = canvas.width / 2;
+    let cy = canvas.height / 2;
+    let r = canvas.width / 2 - 10;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Animación suave de la aguja usando aproximación asíncrona (Interpolación lineal)
+    let diferencia = anguloAgujaSuave - (ultimoAnguloPicoRecibido * Math.PI / 180);
+    anguloAgujaSuave -= diferencia * 0.1; // Ajusta el 0.1 para cambiar la velocidad de la transición
+
+    // Fondo e imán exterior moderno
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+    ctx.fillStyle = "#111111";
+    ctx.fill();
+    ctx.strokeStyle = "#333333";
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Borde decorativo Verde Agua interno
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 4, 0, 2 * Math.PI);
+    ctx.strokeStyle = "rgba(0, 255, 204, 0.2)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Dibujo de marcas métricas cada 5° y números cada 30°
+    ctx.fillStyle = "#888888";
+    ctx.font = "bold 11px Arial";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    for (let a = 0; a < 360; a += 5) {
+      let angRad = (a - 90) * Math.PI / 180; // Rotación -90 para centrar el cero arriba
+      let extX = cx + Math.cos(angRad) * (r - 6);
+      let extY = cy + Math.sin(angRad) * (r - 6);
+      
+      let longitudMarca = (a % 30 === 0) ? 12 : 6;
+      let intX = cx + Math.cos(angRad) * (r - 6 - longitudMarca);
+      let intY = cy + Math.sin(angRad) * (r - 6 - longitudMarca);
+
+      ctx.beginPath();
+      ctx.moveTo(extX, extY);
+      ctx.lineTo(intX, intY);
+      ctx.strokeStyle = (a % 30 === 0) ? "#00ffcc" : "#444444";
+      ctx.lineWidth = (a % 30 === 0) ? 1.5 : 1;
+      ctx.stroke();
+
+      // Colocación de números cada 30°
+      if (a % 30 === 0) {
+        let tx = cx + Math.cos(angRad) * (r - 26);
+        let ty = cy + Math.sin(angRad) * (r - 26);
+        ctx.fillText(a, tx, ty);
+      }
+    }
+
+    // Dibujo de la aguja indicadora roja
+    let agujaRad = anguloAgujaSuave - (90 * Math.PI / 180);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(agujaRad) * (r - 20), cy + Math.sin(agujaRad) * (r - 20));
+    ctx.strokeStyle = "#ff3344";
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    // Centro negro tipo instrumento de panel analógico
+    ctx.beginPath();
+    ctx.arc(cx, cy, 10, 0, 2 * Math.PI);
+    ctx.fillStyle = "black";
+    ctx.fill();
+    ctx.strokeStyle = "#ff3344";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  // 3) GESTIÓN DEL HISTORIAL DE 5 PICOS
+  function actualizarHistorialPicos(nuevoAngulo) {
+    // Solo registramos si el ángulo cambió de verdad
+    if (nuevoAngulo !== ultimoAnguloPicoRecibido) {
+      ultimoAnguloPicoRecibido = nuevoAngulo;
+      
+      // Añade el pico al principio del array
+      picosHistorial.unshift(nuevoAngulo + "°");
+      
+      // Trunca la lista para quedarse solo con los últimos 5
+      if (picosHistorial.length > 5) {
+        picosHistorial.pop();
+      }
+
+      // Renderizado en la interfaz HTML
+      for (let i = 0; i < 5; i++) {
+        let el = document.getElementById("pico" + (i + 1));
+        if (picosHistorial[i] !== undefined) {
+          el.innerHTML = picosHistorial[i];
+        } else {
+          el.innerHTML = "--°";
+        }
+      }
+    }
+  }
+
+  async function actualizar() {
+    try {
+      const r = await fetch("/datos");
+      const data = await r.json();
+
+      window.modoGrafico = data.modo;
+
+      // 1) ACTUALIZACIÓN EN TIEMPO REAL DE LAS RPM Y MASA FIJAS SIEMPRE VISIBLES
+      document.getElementById("fijoRPM").innerHTML = data.rpm.toFixed(0) + " <span style='font-size:14px;color:#888'>RPM</span>";
+      document.getElementById("fijoMasa").innerHTML = data.masa.toFixed(2) + " <span style='font-size:14px;color:#888'>g</span>";
+
+      // Actualizar el valor del reloj analógico basado en el pico del JSON
+      if (data.anguloPico !== undefined) {
+        actualizarHistorialPicos(data.anguloPico);
+      }
+
+      // ================= MODO RMS =================
+      if (data.modo == 0) {
+        document.getElementById("txtGraficoOnda").style.display = "none";
+        document.getElementById("graficoOnda").style.display = "none";
+        document.getElementById("barras").style.display = "flex";
+        document.getElementById("moduloBalanceo").style.display = "flex"; // Muestra indicador circular en RMS
+
+        document.getElementById("txtGraficoPrincipal").innerHTML = "Variación RMS en función del tiempo:";
+        document.getElementById("tituloModo").innerHTML = "Modo RMS";
+        document.getElementById("principal").innerHTML = data.rms.toFixed(2) + " <span style='font-size:18px'>m/s2</span>";
+
+        let estado = "Desbalanceada";
+        if (data.rms < 0.5) estado = "Balanceada";
+        else if (data.rms < 1.5) estado = "Aceptable";
+
+        document.getElementById("estado").innerHTML = estado;
+
+        document.getElementById("datosExtra").innerHTML =
+          `<div class="mini">RMS X<span>${data.rmsX.toFixed(2)}</span></div>
+           <div class="mini">Y<span>${data.rmsY.toFixed(2)}</span></div>
+           <div class="mini">Z<span>${data.rmsZ.toFixed(2)}</span></div>`;
+
+        let h1 = Math.min(100, (data.rmsX / 5) * 100);
+        let h2 = Math.min(100, (data.rmsY / 5) * 100);
+        let h3 = Math.min(100, (data.rmsZ / 5) * 100);
+
+        document.getElementById("bar1").style.height = h1 + "%";
+        document.getElementById("bar2").style.height = h2 + "%";
+        document.getElementById("bar3").style.height = h3 + "%";
+
+        historial.push(data.rms);
+      }
+      // ================= MODO FRECUENCIA =================
+      else {
+        document.getElementById("txtGraficoOnda").style.display = "block";
+        document.getElementById("graficoOnda").style.display = "block";
+        document.getElementById("barras").style.display = "none";
+        document.getElementById("moduloBalanceo").style.display = "none"; // Oculta reloj en Modo Frecuencia
+
+        document.getElementById("txtGraficoPrincipal").innerHTML = "Variación de Frecuencia en función del tiempo:";
+        document.getElementById("tituloModo").innerHTML = "Modo Frecuencia";
+
+        fx_s = fx_s * 0.85 + data.fx * 0.15;
+        fy_s = fy_s * 0.85 + data.fy * 0.15;
+        fz_s = fz_s * 0.85 + data.fz * 0.15;
+
+        let dominante = Math.max(fx_s, fy_s, fz_s);
+
+        document.getElementById("principal").innerHTML = dominante.toFixed(1) + " <span style='font-size:18px'>Hz</span>";
+        document.getElementById("estado").innerHTML = "Frecuencia dominante";
+
+        document.getElementById("datosExtra").innerHTML =
+          `<div class="mini">Freq X<span>${fx_s.toFixed(1)} Hz</span></div>
+           <div class="mini">Freq Y<span>${fy_s.toFixed(1)} Hz</span></div>
+           <div class="mini">Freq Z<span>${fz_s.toFixed(1)} Hz</span></div>`;
+
+        historial.push(dominante);
+        dibujarGraficoOnda(dominante);
+      }
+
+      if (historial.length > 120) historial.shift();
+
+      dibujarGrafico();
+      dibujarReloj(); // Refresca el cuadro del Canvas del reloj
+
+      // Semáforo inteligente
+      document.getElementById("verde").style.background = "#222";
+      document.getElementById("amarillo").style.background = "#222";
+      document.getElementById("rojo").style.background = "#222";
+      document.getElementById("verde").style.boxShadow = "none";
+      document.getElementById("amarillo").style.boxShadow = "none";
+      document.getElementById("rojo").style.boxShadow = "none";
+
+      if (data.rms < 0.5) {
+        document.getElementById("verde").style.background = "lime";
+        document.getElementById("verde").style.boxShadow = "0 0 10px lime";
+      } else if (data.rms < 1.5) {
+        document.getElementById("amarillo").style.background = "yellow";
+        document.getElementById("amarillo").style.boxShadow = "0 0 10px yellow";
+      } else {
+        document.getElementById("rojo").style.background = "red";
+        document.getElementById("rojo").style.boxShadow = "0 0 10px red";
+      }
+
+    } catch (e) {
+      console.log(e);
+    }
+  }
+
+  setInterval(actualizar, 40);
+  </script>
+
+  </body>
+  </html>
+
