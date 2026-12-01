@@ -23,6 +23,7 @@ header {
     box-sizing: border-box;
     .nombre img {
     max-width: 100%;
+    width: 500px;
     height: auto;
 }
 
