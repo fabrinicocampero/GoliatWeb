@@ -66,7 +66,8 @@ main {
     
     .nombre img {
     width: 500px;
-    height: 300px;
+    max-width: 100%;
+    height: auto;
 }
 
 }
@@ -130,7 +131,7 @@ footer {
 @media screen and (max-width: 720px) {
 
 .nombre img {
-        width: 80%;
+        width: 70%;
         height: auto;
     }
 
