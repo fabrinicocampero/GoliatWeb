@@ -131,7 +131,7 @@ footer {
 @media screen and (max-width: 720px) {
 
 .nombre img {
-        width: 70%;
+        width: 75vw;
         height: auto;
     }
 
