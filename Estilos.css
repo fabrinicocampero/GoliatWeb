@@ -21,12 +21,6 @@ header {
     position: fixed; 
     width: 100%;
     box-sizing: border-box;
-    .nombre img {
-    max-width: 100%;
-    width: 500px;
-    height: auto;
-}
-
     
 nav {
 
@@ -69,6 +63,11 @@ main {
    
     box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
     border-radius: 10px;
+    
+    .nombre img {
+    width: 500px;
+    height: 300px;
+}
 
 }
 .Acerca-container {
