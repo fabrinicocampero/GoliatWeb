@@ -130,8 +130,25 @@ footer {
 } 
 @media screen and (max-width: 720px) {
 
+header {
+    padding: 10px 8px;
+}
+
+    header nav {
+        gap: 8px;
+        margin-right: 0;
+        flex-wrap: wrap;
+        justify-content: center;
+        font-size: small;
+    }
+
+    header nav a,
+    header nav a:visited {
+        padding: 6px 10px;
+    }
+
 .nombre img {
-        width: 75vw;
+        width: 80%;
         height: auto;
     }
 
