@@ -147,11 +147,18 @@ header {
     header nav a:visited {
         padding: 6px 10px;
     }
+.nombre {
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow: hidden;
 
-.nombre img {
+    .nombre img {
         width: 80%;
         height: auto;
     }
 
+
+} 
 
 }
